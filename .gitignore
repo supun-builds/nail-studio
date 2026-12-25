@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+dist/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+.env
+.env.local
+.env.*.local
+
+uploads/
+services/ai-service/models/*.pt

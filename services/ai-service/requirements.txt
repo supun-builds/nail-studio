@@ -1,0 +1,7 @@
+fastapi[standard]>=0.115
+python-multipart
+pillow
+numpy
+# Brings in PyTorch and OpenCV. Licensed AGPL-3.0: see docs/DECISIONS.md.
+ultralytics>=8.3,<9
+pytest

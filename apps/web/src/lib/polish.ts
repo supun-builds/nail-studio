@@ -37,7 +37,9 @@ const LIGHT_STRENGTH = 0.6;
 const DARKEST_TONE = 0.45;
 
 const MIN_LIGHT = 1e-4; // avoids dividing by zero on pure black
-const MARKS_KEPT = 0.15; // 0 hides every small mark, 1 keeps them all
+// How much of the bare nail's surface shows in the polish: 0 hides it, 1 keeps it all.
+const MARKS_KEPT = 0.2; // ridges and spots
+const GRAIN_KEPT = 0.5; // the photo's own fine grain; without it polish looks airbrushed
 // Times brighter than its surroundings: where a reflection fades in, and is full.
 const REFLECTION_START = 1.04;
 const REFLECTION_FULL = 1.4;
@@ -184,8 +186,9 @@ export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
     nail.pixels.forEach((n, i) => {
       const at = cell(n);
       const smooth = fineLight[at] / Math.max(1e-6, fineWeight[at]);
-      const marks = clamp(luminance[n] / Math.max(1e-6, broad[i]), 0.2, 1) ** MARKS_KEPT;
-      shading[n] = clamp((broad[i] / lit) * marks, 0.15, 1);
+      const marks = clamp(smooth / Math.max(1e-6, broad[i]), 0.2, 1) ** MARKS_KEPT;
+      const grain = clamp(luminance[n] / Math.max(1e-6, smooth), 0.7, 1.4) ** GRAIN_KEPT;
+      shading[n] = clamp((broad[i] / lit) * marks, 0.15, 1) * grain;
       // Blurred coverage is about a half at the rim and 1 further in.
       const rim = 1 - clamp((wideWeight[at] - 0.5) * 2, 0, 1);
       tone[n] = exposure * (1 - RIM_DARKENING * rim ** 1.5);
@@ -193,7 +196,7 @@ export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
       // pale nail tip and skin, which are bright but aren't reflections.
       const excess = smooth / Math.max(1e-6, broad[i]) - REFLECTION_START;
       const fade = clamp(excess / (REFLECTION_FULL - REFLECTION_START), 0, 1);
-      reflection[n] = Math.max(0, smooth - broad[i]) * fade * (1 - rim);
+      reflection[n] = Math.max(0, smooth - broad[i]) * fade * (1 - rim) * grain;
     });
   }
 

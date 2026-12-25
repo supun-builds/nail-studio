@@ -40,8 +40,15 @@ the polish with those. Small marks on the bare nail are mostly hidden.
   close to the bottle colour.
 - Skin tone or old polish can look like dim light. Whole-photo brightness is
   used as well to reduce this. **Not yet checked on a varied photo set.**
-- `masks.py` rounds the nail outline but keeps its area. It can't add nail that
-  the model missed.
+- `masks.py` rounds the outline slightly and stops just short of the skin.
+
+## 5. Each nail is looked at twice
+
+The model draws masks on a coarse grid, so in a whole-hand photo its edges were
+about 8 pixels rough. `segmenter.py` now runs the model again on a crop around
+each nail and uses that finer mask when both looks agree. It costs one more model
+run per nail (at most 20). GrabCut was tried too: its edges were ragged, because
+nail and skin colours are too alike.
 
 ## Still open
 

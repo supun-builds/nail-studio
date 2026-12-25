@@ -9,7 +9,7 @@ from PIL import Image
 from app.api.segment import segmenter
 from app.core import config
 from app.vision.masks import pack_masks
-from app.vision.segmenter import NailMask
+from app.vision.segmenter import NailMask, refine_masks
 from main import app
 
 
@@ -125,3 +125,49 @@ def test_tc_idea_1_005_nail_touching_the_photo_edge():
     mask[0:60, 0:40] = True
     result = coverage(mask)
     assert result[30, 20] == 1 and result[90, 90] == 0
+
+
+def whole_hand():
+    rough = np.zeros((1000, 1000), bool)
+    rough[480:560, 480:540] = True
+    return np.zeros((1000, 1000, 3), np.uint8), [NailMask(rough, 0.9)]
+
+
+def test_tc_idea_1_011_closer_look_replaces_the_rough_mask():
+    image, nails = whole_hand()
+
+    def predict(crops):
+        height, width = crops[0].shape[:2]
+        assert max(height, width) < 600
+        fine = np.zeros((height, width), bool)
+        fine[height // 2 - 35 : height // 2 + 35, width // 2 - 28 : width // 2 + 28] = True
+        neighbour = np.zeros((height, width), bool)
+        neighbour[:40, :40] = True
+        return [[NailMask(neighbour, 0.99), NailMask(fine, 0.5)]]
+
+    [nail] = refine_masks(image, nails, predict)
+    ys, xs = np.where(nail.mask)
+    assert (ys.min(), ys.max() + 1, xs.min(), xs.max() + 1) == (484, 554, 481, 537)
+    assert nail.confidence == 0.9
+
+
+@pytest.mark.parametrize("shift", [None, 100])
+def test_tc_idea_1_012_first_mask_is_kept_when_the_closer_look_disagrees(shift):
+    image, nails = whole_hand()
+
+    def predict(crops):
+        if shift is None:
+            return [[]]
+        wrong = np.zeros(crops[0].shape[:2], bool)
+        wrong[shift : shift + 40, :40] = True
+        return [[NailMask(wrong, 0.99)]]
+
+    [nail] = refine_masks(image, nails, predict)
+    assert np.array_equal(nail.mask, nails[0].mask)
+
+
+def test_tc_idea_1_013_close_up_photos_skip_the_second_look():
+    mask = np.zeros((300, 300), bool)
+    mask[50:250, 80:220] = True
+    [nail] = refine_masks(np.zeros((300, 300, 3), np.uint8), [NailMask(mask, 0.9)], pytest.fail)
+    assert np.array_equal(nail.mask, mask)

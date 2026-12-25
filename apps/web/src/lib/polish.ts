@@ -26,6 +26,8 @@ const encode = (c: number) => toSrgb[Math.min(4096, Math.max(0, Math.round(c * 4
 const FINISHES: Record<Finish, { contrast: number; shine: number }> = {
   glossy: { contrast: 0.85, shine: 1.7 },
   matte: { contrast: 0.55, shine: 0 },
+  chrome: { contrast: 0.7, shine: 1.2 },
+  glitter: { contrast: 0.7, shine: 0.9 },
 };
 const OPACITY = 0.98; // a hint of the real nail stops the result looking pasted on
 
@@ -51,6 +53,8 @@ export type PreparedNails = {
   tone: Float32Array; // 1 = well lit, lower = dimmer
   shading: Float32Array; // 1 = the lit part of this nail, lower = shadow
   reflection: Float32Array; // linear light added on top
+  metal: Float32Array; // chrome's light and dark bands, 1 = the shade itself
+  sparkle: Float32Array; // glitter flakes, 0 to 1
 };
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -88,6 +92,52 @@ function blur(source: Float32Array, width: number, height: number, radius: numbe
     result = pass(result, width, height, 1, width);
   }
   return result;
+}
+
+/** The same position always gives the same number, so glitter stays in place. */
+function scatter(x: number, y: number, seed: number) {
+  let hash = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 1274126177);
+  hash = Math.imul(hash ^ (hash >>> 13), 1103515245);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Brightness of the flake covering this spot. Each grid cell holds one flake that
+ * may lie anywhere in it, so neighbouring cells are checked too. That hides the grid.
+ */
+function flakeAt(x: number, y: number, cellSize: number) {
+  let brightest = 0;
+  for (let row = Math.floor(y / cellSize) - 1, r = 0; r < 3; r++, row++) {
+    for (let column = Math.floor(x / cellSize) - 1, c = 0; c < 3; c++, column++) {
+      const awayX = x - (column + scatter(column, row, 1)) * cellSize;
+      const awayY = y - (row + scatter(column, row, 2)) * cellSize;
+      const radius = cellSize * (0.25 + 0.3 * scatter(column, row, 3));
+      const edge = clamp(radius - Math.hypot(awayX, awayY) + 0.5, 0, 1);
+      // Most flakes tilt away from the light and only a few flash.
+      brightest = Math.max(brightest, edge * (0.12 + 0.88 * scatter(column, row, 4) ** 4));
+    }
+  }
+  return brightest;
+}
+
+const bump = (value: number, centre: number, width: number) =>
+  Math.exp(-(((value - centre) / width) ** 2));
+
+/**
+ * How far each pixel is across the nail, -1 to 1, measured square to the finger.
+ * The finger's direction is the nail's longest direction.
+ */
+function acrossNail(xs: number[], ys: number[]) {
+  const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+  const midX = mean(xs);
+  const midY = mean(ys);
+  const spreadX = mean(xs.map((x) => (x - midX) ** 2));
+  const spreadY = mean(ys.map((y) => (y - midY) ** 2));
+  const both = mean(xs.map((x, i) => (x - midX) * (ys[i] - midY)));
+  const along = 0.5 * Math.atan2(2 * both, spreadX - spreadY);
+  const across = xs.map((x, i) => (ys[i] - midY) * Math.cos(along) - (x - midX) * Math.sin(along));
+  const reach = Math.max(1, across.reduce((most, value) => Math.max(most, Math.abs(value)), 0));
+  return across.map((value) => value / reach);
 }
 
 type Nail = { pixels: number[]; left: number; top: number; right: number; bottom: number };
@@ -130,6 +180,8 @@ export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
   const tone = new Float32Array(index.length);
   const shading = new Float32Array(index.length);
   const reflection = new Float32Array(index.length);
+  const metal = new Float32Array(index.length);
+  const sparkle = new Float32Array(index.length);
 
   const nails = groupByNail(index, mask).map((nail) => {
     // Edge pixels may be skin, so don't measure them unless there is nothing else.
@@ -183,8 +235,25 @@ export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
       1,
     );
 
+    const xs = nail.pixels.map((n) => (index[n] / 4) % photo.width);
+    const ys = nail.pixels.map((n) => Math.floor(index[n] / 4 / photo.width));
+    const across = acrossNail(xs, ys);
+    // Chrome's bright band sits on the side the photo's light comes from.
+    let lightSide = 0;
+    let lightSum = 0;
+    broad.forEach((value, i) => {
+      lightSide += value * across[i];
+      lightSum += value;
+    });
+    const band = clamp((lightSide / Math.max(MIN_LIGHT, lightSum)) * 4, -0.4, 0.4);
+    const farSide = band > 0 ? -0.72 : 0.72;
+    const flakeSize = Math.max(2, nailSize * 0.035);
+
     nail.pixels.forEach((n, i) => {
       const at = cell(n);
+      metal[n] =
+        0.3 + 1.2 * bump(across[i], band, 0.24) + 0.55 * bump(across[i], farSide, 0.16);
+      sparkle[n] = flakeAt(xs[i], ys[i], flakeSize);
       const smooth = fineLight[at] / Math.max(1e-6, fineWeight[at]);
       const marks = clamp(smooth / Math.max(1e-6, broad[i]), 0.2, 1) ** MARKS_KEPT;
       const grain = clamp(luminance[n] / Math.max(1e-6, smooth), 0.7, 1.4) ** GRAIN_KEPT;
@@ -200,7 +269,7 @@ export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
     });
   }
 
-  return { index, coverage, tone, shading, reflection };
+  return { index, coverage, tone, shading, reflection, metal, sparkle };
 }
 
 /** Returns a new image. The original photo is never modified. */
@@ -220,7 +289,16 @@ export function applyPolish(
     const highlight = shine * nails.reflection[n];
     const alpha = nails.coverage[n] * OPACITY;
     for (let c = 0; c < 3; c++) {
-      const painted = Math.min(1, polish[c] * light + highlight);
+      let colour = polish[c] * light;
+      if (finish === "chrome") {
+        // Metal reflects in its own colour, and turns white where it is brightest.
+        const metal = nails.metal[n];
+        colour = (0.14 + 0.86 * polish[c]) * light * metal + 0.5 * light * Math.max(0, metal - 1);
+      } else if (finish === "glitter") {
+        const flake = nails.sparkle[n];
+        colour = light * (polish[c] * (0.8 + 0.6 * flake) + 0.75 * flake * flake);
+      }
+      const painted = Math.min(1, colour + highlight);
       const original = toLinear[photo.data[at + c]];
       out.data[at + c] = encode(original + (painted - original) * alpha);
     }

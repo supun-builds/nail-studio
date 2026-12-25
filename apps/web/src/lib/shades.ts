@@ -1,4 +1,4 @@
-export type Finish = "glossy" | "matte";
+export type Finish = "glossy" | "matte" | "chrome" | "glitter";
 export type Shade = { name: string; hex: string };
 
 // Placeholder shades. Phase 5 replaces this file with GET /api/colours.

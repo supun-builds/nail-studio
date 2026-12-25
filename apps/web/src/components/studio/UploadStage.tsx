@@ -30,7 +30,7 @@ export function UploadStage({ working, error, onFile }: Props) {
       }}
       className={`flex w-full max-w-xl flex-col items-start gap-5 rounded-3xl p-6 lg:p-10 ${dragging ? "bg-white" : ""}`}
     >
-      <h1 className="text-4xl leading-[1.05] font-bold tracking-tight text-balance lg:text-6xl">
+      <h1 className="text-4xl leading-[1.05] font-bold tracking-tight text-balance lg:text-5xl">
         See the colour on your own hand
       </h1>
       <p className="max-w-md text-lg text-muted">
@@ -41,7 +41,7 @@ export function UploadStage({ working, error, onFile }: Props) {
           {error}
         </p>
       )}
-      <label className="cursor-pointer rounded-full bg-ink px-6 py-3.5 font-medium text-white hover:bg-black has-focus-visible:outline-2 has-focus-visible:outline-offset-3 has-focus-visible:outline-ink">
+      <label className="cursor-pointer rounded-full bg-plum px-6 py-3.5 font-medium text-white hover:bg-ink has-focus-visible:outline-2 has-focus-visible:outline-offset-3 has-focus-visible:outline-ink">
         Choose a photo
         <input
           type="file"

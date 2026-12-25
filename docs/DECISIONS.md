@@ -50,6 +50,16 @@ each nail and uses that finer mask when both looks agree. It costs one more mode
 run per nail (at most 20). GrabCut was tried too: its edges were ragged, because
 nail and skin colours are too alike.
 
+## 6. The bottle at the front is the selected shade
+
+`BottleCarousel` turns flat SVG bottles round an ellipse, with the positions
+worked out in `lib/carousel.ts`. A 3D library would look more real, but it is a
+heavy download for phones and wasn't needed for this movement.
+
+Chrome and glitter are drawn effects. Chrome's bands follow the nail's direction
+and the side the light comes from, but they don't mirror the real room. Glitter
+flakes have fixed places, so they don't jump when the shade changes.
+
 ## Still open
 
 - Accuracy target, after testing on a varied photo set.

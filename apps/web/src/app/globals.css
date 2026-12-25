@@ -2,15 +2,15 @@
 
 @theme {
   --font-sans: "Bricolage Grotesque Variable", system-ui, sans-serif;
-  --color-ink: #21161f;
-  --color-muted: #6b5f69;
-  --color-table: #e4e6ea;
-  --color-panel: #f7f8f9;
-  --color-line: #cdd0d6;
+  --color-ink: #2a1230;
+  --color-plum: #521a4c;
+  --color-muted: #64526a;
+  --color-panel: #fbf7fc;
+  --color-line: #d9c8de;
 }
 
 body {
-  background: var(--color-panel);
+  background: #e9dcee linear-gradient(135deg, #f6e9f4, #dccbe4);
   color: var(--color-ink);
   font-family: var(--font-sans);
 }

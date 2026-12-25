@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { analysePhoto, type AnalysedPhoto } from "@/lib/photo";
 import { applyPolish, prepareNails } from "@/lib/polish";
-import type { Finish, Shade } from "@/lib/shades";
+import { SHADES, type Finish } from "@/lib/shades";
+import { BottleCarousel } from "./BottleCarousel";
+import { FinishPicker } from "./FinishPicker";
 import { ShadePicker } from "./ShadePicker";
 import { UploadStage } from "./UploadStage";
-import { SHADES } from "@/lib/shades";
 
 type Status =
   | { step: "empty"; error?: string }
@@ -17,10 +18,18 @@ const plain = "rounded-full border border-line px-4 py-2.5 text-sm font-medium h
 
 export function Studio() {
   const [status, setStatus] = useState<Status>({ step: "empty" });
-  const [shade, setShade] = useState<Shade>(SHADES[0]);
+  const [selected, setSelected] = useState(0);
+  const [ownColour, setOwnColour] = useState<string | null>(null);
   const [finish, setFinish] = useState<Finish>("glossy");
   const [showOriginal, setShowOriginal] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Someone's own colour stands in the circle as one more bottle.
+  const shades = useMemo(
+    () => (ownColour ? [...SHADES, { name: "Your colour", hex: ownColour }] : SHADES),
+    [ownColour],
+  );
+  const shade = shades[selected];
 
   const photo = status.step === "ready" ? status.photo : null;
   const nails = useMemo(() => photo && prepareNails(photo.pixels, photo.mask), [photo]);
@@ -37,7 +46,7 @@ export function Studio() {
         0,
         0,
       );
-  }, [photo, nails, shade, finish, showOriginal]);
+  }, [photo, nails, shade.hex, finish, showOriginal]);
 
   async function open(file: File) {
     setStatus({ step: "working" });
@@ -85,8 +94,8 @@ export function Studio() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col lg:h-dvh lg:flex-row">
-      <main className="relative flex min-h-[56dvh] flex-1 items-center justify-center bg-table p-4 lg:min-h-0 lg:p-10">
+    <div className="grid min-h-dvh lg:h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_19rem]">
+      <main className="flex min-h-[50dvh] items-center justify-center p-4 lg:min-h-0 lg:p-8">
         {photo ? (
           <canvas
             ref={canvasRef}
@@ -94,7 +103,7 @@ export function Studio() {
             aria-label={
               showOriginal ? "Your original photo" : `Your hand with ${shade.name} polish, ${finish}`
             }
-            className="max-h-[70dvh] max-w-full lg:max-h-full"
+            className="max-h-[70dvh] max-w-full rounded-3xl shadow-xl lg:max-h-full"
           />
         ) : (
           <UploadStage
@@ -105,9 +114,30 @@ export function Studio() {
         )}
       </main>
 
-      <aside className="flex flex-col gap-8 p-6 lg:w-[25rem] lg:overflow-y-auto lg:p-9">
+      <section
+        aria-label="Polish"
+        className="flex flex-col items-center gap-5 px-4 py-6 lg:justify-center-safe lg:overflow-y-auto lg:px-6 lg:py-8"
+      >
+        <FinishPicker finish={finish} onFinish={setFinish} />
+        <BottleCarousel shades={shades} selected={selected} onSelect={setSelected} />
+        <div aria-live="polite" className="text-center">
+          <h2 className="text-3xl font-bold tracking-tight">{shade.name}</h2>
+          <p className="text-muted">{shade.hex.toUpperCase()}</p>
+        </div>
+        <p className="text-sm text-muted">Drag or scroll to turn the collection</p>
+      </section>
+
+      <aside className="flex flex-col gap-8 bg-panel p-6 lg:overflow-y-auto">
         <p className="text-sm font-semibold">Nail Studio</p>
-        <ShadePicker shade={shade} finish={finish} onShade={setShade} onFinish={setFinish} />
+        <ShadePicker
+          shades={shades}
+          selected={selected}
+          onSelect={setSelected}
+          onOwnColour={(hex) => {
+            setOwnColour(hex);
+            setSelected(SHADES.length);
+          }}
+        />
 
         {photo && (
           <div className="mt-auto flex flex-col gap-3">
@@ -117,7 +147,7 @@ export function Studio() {
             </p>
             <button
               onClick={download}
-              className="rounded-full bg-ink px-5 py-3 font-medium text-white hover:bg-black"
+              className="rounded-full bg-plum px-5 py-3 font-medium text-white hover:bg-ink"
             >
               Download this look
             </button>

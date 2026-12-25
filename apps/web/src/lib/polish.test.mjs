@@ -91,3 +91,42 @@ test("TC-idea-1-009 a photo with no nails comes back unchanged", () => {
   const nails = prepareNails(photo, image(() => [0, 0, 0]));
   assert.deepEqual(applyPolish(photo, nails, RED, "glossy").data, photo.data);
 });
+
+const red = (img, x, y) => pixel(img, x, y)[0];
+const across = (img) => Array.from({ length: 40 }, (_, i) => red(img, 25 + i, 50));
+const range = (values) => Math.max(...values) - Math.min(...values);
+
+test("TC-idea-2-006 chrome has much stronger light and dark than glossy", () => {
+  const photo = image(() => grey(200));
+  const chrome = across(paint(photo, "#5b6b7c", "chrome"));
+  const glossy = across(paint(photo, "#5b6b7c", "glossy"));
+  assert.ok(range(chrome) > range(glossy) + 60, `${range(chrome)} vs ${range(glossy)}`);
+});
+
+test("TC-idea-2-007 glitter stays in place when the shade changes, inside nails only", () => {
+  const photo = image(() => grey(200));
+  const nails = prepareNails(photo, mask);
+  const looks = [RED, "#0c6a78"].map((hex) => applyPolish(photo, nails, hex, "glitter"));
+  const total = (img, at) => img.data[at] + img.data[at + 1] + img.data[at + 2];
+  const flash = [...nails.index].filter((_, n) => nails.sparkle[n] > 0.6);
+  const plain = [...nails.index].filter((_, n) => nails.sparkle[n] < 0.05);
+  assert.ok(flash.length > 20 && plain.length > flash.length);
+  for (const look of looks) {
+    const mean = (list) => list.reduce((sum, at) => sum + total(look, at), 0) / list.length;
+    assert.ok(mean(flash) > mean(plain) + 100, `${mean(flash)} vs ${mean(plain)}`);
+    for (let x = 0; x < WIDTH; x++) assert.deepEqual(pixel(look, x, 5), pixel(photo, x, 5));
+  }
+  assert.deepEqual(prepareNails(photo, mask).sparkle, nails.sparkle);
+});
+
+test("TC-idea-2-006 every finish looks different", () => {
+  const photo = image((x, y) => grey(nailAt(x, y) && x >= 42 && x < 47 ? 245 : 150));
+  const looks = ["glossy", "matte", "chrome", "glitter"].map((finish) => paint(photo, RED, finish));
+  looks.forEach((a, i) =>
+    looks.slice(i + 1).forEach((b) => {
+      let difference = 0;
+      for (let at = 0; at < a.data.length; at++) difference += Math.abs(a.data[at] - b.data[at]);
+      assert.ok(difference / (2 * 50 * 60 * 3) > 2, `${difference}`);
+    }),
+  );
+});

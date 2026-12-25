@@ -60,6 +60,15 @@ Chrome and glitter are drawn effects. Chrome's bands follow the nail's direction
 and the side the light comes from, but they don't mirror the real room. Glitter
 flakes have fixed places, so they don't jump when the shade changes.
 
+## 7. Custom colours are saved in the browser
+
+They live in `localStorage` until there are accounts and a database, so they
+belong to one browser on one device. `useCustomColours.ts` is the only file that
+touches storage. The limit is 12, because more bottles would hide each other.
+
+The selected shade is remembered by its HEX code, not its position. Positions
+change when a colour is removed, and no two shades may share a code.
+
 ## Still open
 
 - Accuracy target, after testing on a varied photo set.

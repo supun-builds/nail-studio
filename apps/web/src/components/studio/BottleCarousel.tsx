@@ -148,7 +148,7 @@ export function BottleCarousel({ shades, selected, onSelect }: Props) {
           const front = index === selected;
           return (
             <button
-              key={shade.name}
+              key={shade.hex}
               ref={(element) => {
                 bottles.current[index] = element;
               }}

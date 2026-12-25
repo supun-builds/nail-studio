@@ -3,8 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { analysePhoto, type AnalysedPhoto } from "@/lib/photo";
 import { applyPolish, prepareNails } from "@/lib/polish";
+import { toShades } from "@/lib/customColours";
 import { SHADES, type Finish } from "@/lib/shades";
+import { addCustomColour, removeCustomColour, useCustomColours } from "@/lib/useCustomColours";
 import { BottleCarousel } from "./BottleCarousel";
+import { CustomColours } from "./CustomColours";
 import { FinishPicker } from "./FinishPicker";
 import { ShadePicker } from "./ShadePicker";
 import { UploadStage } from "./UploadStage";
@@ -18,16 +21,21 @@ const plain = "rounded-full border border-line px-4 py-2.5 text-sm font-medium h
 
 export function Studio() {
   const [status, setStatus] = useState<Status>({ step: "empty" });
-  const [selected, setSelected] = useState(0);
-  const [ownColour, setOwnColour] = useState<string | null>(null);
+  // The one selection everything shares. A colour code, not a position in the list,
+  // because positions move when a custom colour is removed.
+  const [selectedHex, setSelectedHex] = useState(SHADES[0].hex);
   const [finish, setFinish] = useState<Finish>("glossy");
   const [showOriginal, setShowOriginal] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Someone's own colour stands in the circle as one more bottle.
-  const shades = useMemo(
-    () => (ownColour ? [...SHADES, { name: "Your colour", hex: ownColour }] : SHADES),
-    [ownColour],
+  // Custom colours stand in the circle after the default ones.
+  const customColours = useCustomColours();
+  const customShades = useMemo(() => toShades(customColours), [customColours]);
+  const shades = useMemo(() => [...SHADES, ...customShades], [customShades]);
+  // Another tab may have removed the selected colour; then the first shade is used.
+  const selected = Math.max(
+    0,
+    shades.findIndex((option) => option.hex === selectedHex),
   );
   const shade = shades[selected];
 
@@ -47,6 +55,18 @@ export function Studio() {
         0,
       );
   }, [photo, nails, shade.hex, finish, showOriginal]);
+
+  function addColour(hex: string) {
+    const saved = addCustomColour(hex);
+    setSelectedHex(hex);
+    return saved;
+  }
+
+  function removeColour(hex: string) {
+    // Removing the colour being worn moves on to the bottle before it.
+    if (hex === shade.hex) setSelectedHex(shades[selected - 1].hex);
+    removeCustomColour(hex);
+  }
 
   async function open(file: File) {
     setStatus({ step: "working" });
@@ -119,7 +139,11 @@ export function Studio() {
         className="flex flex-col items-center gap-5 px-4 py-6 lg:justify-center-safe lg:overflow-y-auto lg:px-6 lg:py-8"
       >
         <FinishPicker finish={finish} onFinish={setFinish} />
-        <BottleCarousel shades={shades} selected={selected} onSelect={setSelected} />
+        <BottleCarousel
+          shades={shades}
+          selected={selected}
+          onSelect={(index) => setSelectedHex(shades[index].hex)}
+        />
         <div aria-live="polite" className="text-center">
           <h2 className="text-3xl font-bold tracking-tight">{shade.name}</h2>
           <p className="text-muted">{shade.hex.toUpperCase()}</p>
@@ -129,14 +153,14 @@ export function Studio() {
 
       <aside className="flex flex-col gap-8 bg-panel p-6 lg:overflow-y-auto">
         <p className="text-sm font-semibold">Nail Studio</p>
-        <ShadePicker
-          shades={shades}
-          selected={selected}
-          onSelect={setSelected}
-          onOwnColour={(hex) => {
-            setOwnColour(hex);
-            setSelected(SHADES.length);
-          }}
+        <ShadePicker shades={SHADES} selectedHex={shade.hex} onSelect={setSelectedHex} />
+        <CustomColours
+          allShades={shades}
+          customShades={customShades}
+          selectedHex={shade.hex}
+          onSelect={setSelectedHex}
+          onAdd={addColour}
+          onRemove={removeColour}
         />
 
         {photo && (

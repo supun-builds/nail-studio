@@ -14,6 +14,18 @@ def bounding_box(mask: np.ndarray) -> tuple[int, int, int, int]:
     return x, y, int(xs.max()) - x + 1, int(ys.max()) - y + 1
 
 
+def soft_outline(mask: np.ndarray, rounding: float, edge: float) -> np.ndarray:
+    """Coverage 0-255 with rounded corners, the same area, and an edge `edge` pixels wide."""
+    blurred = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), rounding)
+    area = np.count_nonzero(mask)
+    # Keeping the `area` strongest pixels means small nails can't vanish.
+    level = np.partition(blurred, -area, axis=None)[-area]
+    # A blurred straight edge rises by 1 / (sqrt(2 pi) * rounding) per pixel, so this
+    # is the distance to the outline. Using it directly avoids a stair-stepped edge.
+    distance = (blurred - level) * np.sqrt(2 * np.pi) * rounding
+    return (np.clip(distance / edge + 0.5, 0, 1) * 255).round().astype(np.uint8)
+
+
 def pack_masks(nails: list[NailMask], shape: tuple[int, int]) -> str:
     height, width = shape
     coverage = np.zeros(shape, np.uint8)
@@ -21,12 +33,13 @@ def pack_masks(nails: list[NailMask], shape: tuple[int, int]) -> str:
 
     for nail_id, nail in enumerate(nails, start=1):
         x, y, w, h = bounding_box(nail.mask)
-        # Soften the edge in proportion to the nail, so polish doesn't look cut out.
-        sigma = max(0.6, min(w, h) * 0.02)
-        pad = int(sigma * 4) + 1
+        # Both are in proportion to the nail, so polish doesn't look cut out.
+        rounding = max(0.6, min(w, h) * 0.12)
+        edge = max(1.5, min(w, h) * 0.05)
+        pad = int(rounding * 4 + edge) + 1
         rows = slice(max(0, y - pad), min(height, y + h + pad))
         cols = slice(max(0, x - pad), min(width, x + w + pad))
-        soft = cv2.GaussianBlur(nail.mask[rows, cols].astype(np.uint8) * 255, (0, 0), sigma)
+        soft = soft_outline(nail.mask[rows, cols], rounding, edge)
         wins = soft > coverage[rows, cols]
         coverage[rows, cols][wins] = soft[wins]
         ids[rows, cols][wins] = nail_id

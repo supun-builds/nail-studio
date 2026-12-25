@@ -8,7 +8,7 @@ Upload a photo of your hand and see polish colours on your own nails.
 
 ## First-time setup (Windows, PowerShell)
 
-You need Node.js 20.9 or newer and Python 3.11.
+You need Node.js 20.9 or newer (22.18 or newer to run the web tests) and Python 3.11.
 
 ### 1. AI service
 
@@ -64,6 +64,7 @@ cd services\ai-service
 pytest
 
 cd ..\..\apps\web
+npm test
 npm run lint
 npm run build
 ```

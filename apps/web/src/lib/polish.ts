@@ -3,11 +3,13 @@ import type { Finish } from "./shades";
 /**
  * Realistic recolouring, all in the browser.
  *
- * For each nail we measure how bright every pixel is compared with that nail's
- * typical brightness. That ratio is the light falling on the nail: above 1 is a
- * highlight, below 1 is shadow. We paint the polish and then put the same light
- * back on top. Maths happens in linear light, because sRGB values can't be
- * multiplied like real light can.
+ * Polish is opaque, so it hides the nail's own marks but not the light falling
+ * on it. From the photo we take, for each nail:
+ *  - tone: how well lit the photo and this nail are, slightly darker at the rim
+ *  - shading: the broad light and shadow across the nail, without small marks
+ *  - reflection: the light bouncing straight off the surface
+ * and paint polish x tone x shading + reflection. Maths happens in linear light,
+ * because sRGB values can't be multiplied like real light can.
  */
 
 const toLinear = Float32Array.from({ length: 256 }, (_, v) => {
@@ -22,16 +24,98 @@ const toSrgb = Uint8ClampedArray.from({ length: 4097 }, (_, i) => {
 const encode = (c: number) => toSrgb[Math.min(4096, Math.max(0, Math.round(c * 4096)))];
 
 const FINISHES: Record<Finish, { contrast: number; shine: number }> = {
-  glossy: { contrast: 0.85, shine: 0.3 },
+  glossy: { contrast: 0.85, shine: 1.7 },
   matte: { contrast: 0.55, shine: 0 },
 };
-const OPACITY = 0.96; // a hint of the real nail stops the result looking pasted on
+const OPACITY = 0.98; // a hint of the real nail stops the result looking pasted on
+
+// Linear brightness of a well-lit photo's bright areas, and of a well-lit bare nail.
+const BRIGHT_SCENE = 0.6;
+const BRIGHT_NAIL = 0.45;
+// How far the photo's light may move the shade away from the bottle colour.
+const LIGHT_STRENGTH = 0.6;
+const DARKEST_TONE = 0.45;
+
+const MIN_LIGHT = 1e-4; // avoids dividing by zero on pure black
+const MARKS_KEPT = 0.15; // 0 hides every small mark, 1 keeps them all
+// Times brighter than its surroundings: where a reflection fades in, and is full.
+const REFLECTION_START = 1.04;
+const REFLECTION_FULL = 1.4;
+const RIM_DARKENING = 0.3;
 
 export type PreparedNails = {
   index: Uint32Array; // byte offset of each nail pixel in the photo
   coverage: Float32Array; // 0 to 1
-  light: Float32Array; // 1 = this nail's typical brightness
+  tone: Float32Array; // 1 = well lit, lower = dimmer
+  shading: Float32Array; // 1 = the lit part of this nail, lower = shadow
+  reflection: Float32Array; // linear light added on top
 };
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+function percentile(values: number[], at: number) {
+  values.sort((a, b) => a - b);
+  return values[Math.floor((values.length - 1) * at)] ?? 0;
+}
+
+const luminanceAt = (pixels: Uint8ClampedArray, at: number) =>
+  0.2126 * toLinear[pixels[at]] +
+  0.7152 * toLinear[pixels[at + 1]] +
+  0.0722 * toLinear[pixels[at + 2]];
+
+/** Two box blurs, close to a Gaussian. Outside the area counts as zero. */
+function blur(source: Float32Array, width: number, height: number, radius: number) {
+  const size = 2 * radius + 1;
+  const pass = (from: Float32Array, lines: number, length: number, line: number, step: number) => {
+    const to = new Float32Array(from.length);
+    for (let l = 0; l < lines; l++) {
+      const start = l * line;
+      let sum = 0;
+      for (let i = 0; i < Math.min(radius, length); i++) sum += from[start + i * step];
+      for (let i = 0; i < length; i++) {
+        if (i + radius < length) sum += from[start + (i + radius) * step];
+        if (i - radius - 1 >= 0) sum -= from[start + (i - radius - 1) * step];
+        to[start + i * step] = sum / size;
+      }
+    }
+    return to;
+  };
+  let result = source;
+  for (let i = 0; i < 2; i++) {
+    result = pass(result, height, width, width, 1);
+    result = pass(result, width, height, 1, width);
+  }
+  return result;
+}
+
+type Nail = { pixels: number[]; left: number; top: number; right: number; bottom: number };
+
+/** Groups positions in `index` by nail id (the mask's green channel). */
+function groupByNail(index: Uint32Array, mask: ImageData) {
+  const nails = new Map<number, Nail>();
+  index.forEach((at, n) => {
+    const x = (at / 4) % mask.width;
+    const y = Math.floor(at / 4 / mask.width);
+    let nail = nails.get(mask.data[at + 1]);
+    if (!nail) {
+      nail = { pixels: [], left: x, top: y, right: x, bottom: y };
+      nails.set(mask.data[at + 1], nail);
+    }
+    nail.pixels.push(n);
+    nail.left = Math.min(nail.left, x);
+    nail.right = Math.max(nail.right, x);
+    nail.bottom = y; // pixels arrive top to bottom
+  });
+  return [...nails.values()];
+}
+
+/** Brightness of the photo's bright areas. A sample is plenty. */
+function sceneBrightness(photo: ImageData) {
+  const step = 4 * Math.max(1, Math.floor(photo.data.length / 4 / 20000));
+  const sample: number[] = [];
+  for (let at = 0; at < photo.data.length; at += step) sample.push(luminanceAt(photo.data, at));
+  return percentile(sample, 0.98);
+}
 
 /** Runs once per photo. Changing colour then only touches nail pixels. */
 export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
@@ -39,32 +123,81 @@ export function prepareNails(photo: ImageData, mask: ImageData): PreparedNails {
   for (let i = 0; i < mask.data.length; i += 4) if (mask.data[i] > 0) offsets.push(i);
 
   const index = Uint32Array.from(offsets);
-  const luminance = new Float32Array(index.length);
-  const perNail = new Map<number, number[]>();
-  index.forEach((at, n) => {
-    const p = photo.data;
-    luminance[n] =
-      0.2126 * toLinear[p[at]] + 0.7152 * toLinear[p[at + 1]] + 0.0722 * toLinear[p[at + 2]];
-    if (mask.data[at] < 200) return; // edge pixels may be skin, so don't measure them
-    const nail = mask.data[at + 1];
-    if (!perNail.has(nail)) perNail.set(nail, []);
-    perNail.get(nail)!.push(luminance[n]);
+  const coverage = Float32Array.from(index, (at) => mask.data[at] / 255);
+  const luminance = Float32Array.from(index, (at) => luminanceAt(photo.data, at));
+  const tone = new Float32Array(index.length);
+  const shading = new Float32Array(index.length);
+  const reflection = new Float32Array(index.length);
+
+  const nails = groupByNail(index, mask).map((nail) => {
+    // Edge pixels may be skin, so don't measure them unless there is nothing else.
+    const core = nail.pixels.filter((n) => coverage[n] > 0.78);
+    const measured = (core.length ? core : nail.pixels).map((n) => luminance[n]);
+    return { ...nail, typical: Math.max(MIN_LIGHT, percentile(measured, 0.5)) };
   });
 
-  const typical = new Map<number, number>();
-  perNail.forEach((values, nail) => {
-    values.sort((a, b) => a - b);
-    typical.set(nail, Math.max(0.01, values[values.length >> 1]));
-  });
+  // Dark nails alone don't prove a dim photo (skin tone, old polish), so the
+  // brighter of the two clues wins. Each nail is then compared with the brightest.
+  const brightest = Math.max(0, ...nails.map((nail) => nail.typical));
+  const scene = Math.min(
+    1,
+    Math.max(sceneBrightness(photo) / BRIGHT_SCENE, brightest / BRIGHT_NAIL),
+  );
 
-  return {
-    index,
-    coverage: Float32Array.from(index, (at) => mask.data[at] / 255),
-    light: Float32Array.from(index, (at, n) => {
-      const base = typical.get(mask.data[at + 1]);
-      return base ? luminance[n] / base : 1;
-    }),
-  };
+  for (const nail of nails) {
+    const width = nail.right - nail.left + 1;
+    const height = nail.bottom - nail.top + 1;
+    const nailSize = Math.min(width, height);
+    const cell = (n: number) => {
+      const pixel = index[n] / 4;
+      return (
+        (Math.floor(pixel / photo.width) - nail.top) * width + (pixel % photo.width) - nail.left
+      );
+    };
+
+    const weight = new Float32Array(width * height);
+    const light = new Float32Array(width * height);
+    const cappedLight = new Float32Array(width * height);
+    for (const n of nail.pixels) {
+      const at = cell(n);
+      weight[at] = coverage[n];
+      light[at] = coverage[n] * luminance[n];
+      // Reflections and dark marks mustn't leak into the broad shading.
+      cappedLight[at] = coverage[n] * clamp(luminance[n], nail.typical * 0.3, nail.typical * 1.4);
+    }
+
+    const wide = Math.max(1, Math.round(nailSize * 0.1));
+    const fine = Math.max(1, Math.round(nailSize * 0.025));
+    const wideWeight = blur(weight, width, height, wide);
+    const wideLight = blur(cappedLight, width, height, wide);
+    const fineWeight = blur(weight, width, height, fine);
+    const fineLight = blur(light, width, height, fine);
+
+    const broad = nail.pixels.map((n) => wideLight[cell(n)] / Math.max(1e-6, wideWeight[cell(n)]));
+    const lit = Math.max(MIN_LIGHT, percentile([...broad], 0.7));
+    const exposure = clamp(
+      (scene * (nail.typical / brightest)) ** LIGHT_STRENGTH,
+      DARKEST_TONE,
+      1,
+    );
+
+    nail.pixels.forEach((n, i) => {
+      const at = cell(n);
+      const smooth = fineLight[at] / Math.max(1e-6, fineWeight[at]);
+      const marks = clamp(luminance[n] / Math.max(1e-6, broad[i]), 0.2, 1) ** MARKS_KEPT;
+      shading[n] = clamp((broad[i] / lit) * marks, 0.15, 1);
+      // Blurred coverage is about a half at the rim and 1 further in.
+      const rim = 1 - clamp((wideWeight[at] - 0.5) * 2, 0, 1);
+      tone[n] = exposure * (1 - RIM_DARKENING * rim ** 1.5);
+      // Fading in gradually avoids blotchy edges. Fading out at the rim drops the
+      // pale nail tip and skin, which are bright but aren't reflections.
+      const excess = smooth / Math.max(1e-6, broad[i]) - REFLECTION_START;
+      const fade = clamp(excess / (REFLECTION_FULL - REFLECTION_START), 0, 1);
+      reflection[n] = Math.max(0, smooth - broad[i]) * fade * (1 - rim);
+    });
+  }
+
+  return { index, coverage, tone, shading, reflection };
 }
 
 /** Returns a new image. The original photo is never modified. */
@@ -80,12 +213,11 @@ export function applyPolish(
 
   for (let n = 0; n < nails.index.length; n++) {
     const at = nails.index[n];
-    const light = Math.min(2.5, Math.max(0.15, nails.light[n]));
-    const shade = light ** contrast;
-    const highlight = shine * Math.max(0, light - 1.15) ** 1.5;
+    const light = nails.tone[n] * nails.shading[n] ** contrast;
+    const highlight = shine * nails.reflection[n];
     const alpha = nails.coverage[n] * OPACITY;
     for (let c = 0; c < 3; c++) {
-      const painted = Math.min(1, polish[c] * shade + highlight);
+      const painted = Math.min(1, polish[c] * light + highlight);
       const original = toLinear[photo.data[at + c]];
       out.data[at + c] = encode(original + (painted - original) * alpha);
     }

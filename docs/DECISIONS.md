@@ -29,6 +29,20 @@ Only `app/vision/segmenter.py` knows about YOLO, so option 3 changes one file.
 The browser sends a copy of at most 1600px with no EXIF data, so no location is
 sent. Neither service saves it.
 
+## 4. Polish takes its light from the photo
+
+Resetting every nail to the same typical brightness made polish look like a
+sticker: equally bright on every finger, even in a dim photo. Now `polish.ts`
+splits the light on a nail into tone, broad shading and reflections, and paints
+the polish with those. Small marks on the bare nail are mostly hidden.
+
+- The effect is limited (`LIGHT_STRENGTH`, `DARKEST_TONE`), so the shade stays
+  close to the bottle colour.
+- Skin tone or old polish can look like dim light. Whole-photo brightness is
+  used as well to reduce this. **Not yet checked on a varied photo set.**
+- `masks.py` rounds the nail outline but keeps its area. It can't add nail that
+  the model missed.
+
 ## Still open
 
 - Accuracy target, after testing on a varied photo set.
